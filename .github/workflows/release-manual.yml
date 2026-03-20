@@ -1,33 +1,33 @@
-name: Start new release
+name: Release (manual or scheduled)
 
 on:
-  workflow_dispatch:
+  workflow_call:
     inputs:
-      name:
-        type: choice
-        description: Release type
-        default: next
+      action:
+        description: "Release action: next, patch, or cut"
         required: true
-        options:
-          - next
-          - patch
-          - cut
+        type: string
       base-ref:
-        description: Base version
-        default: develop
+        description: "Base ref to use for the release"
         required: false
+        type: string
+        default: develop
+    secrets:
+      CI_PAT:
+        required: true
+      NPM_TOKEN:
+        required: true
 
 env:
   HUSKY: 0
 
 jobs:
-  new-release:
+  release:
     runs-on: ubuntu-24.04
-
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ github.event.inputs.base-ref }}
+          ref: ${{ inputs['base-ref'] }}
           fetch-depth: 0
           token: ${{ secrets.CI_PAT }}
 
@@ -41,15 +41,13 @@ jobs:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - uses: rharkor/caching-for-turbo@v1.8
-
       - name: Build packages
         run: yarn build
-
-      - name: 'Start release: ${{ github.event.inputs.name }}'
+      - name: 'Start release: ${{ inputs.action }}'
         uses: ./packages/release-action
         with:
-          action: ${{ github.event.inputs.name }}
-          base-ref: ${{ github.event.inputs.base-ref }}
+          action: ${{ inputs.action }}
+          base-ref: ${{ inputs['base-ref'] }}
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.CI_PAT }}
