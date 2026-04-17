@@ -20,22 +20,23 @@ import { sendEmail } from './sendEmail';
 import { uploadZipFile } from './uploadZipFile';
 
 const loadUserSubscriptions = async (_exportOperation: IExportOperation, fileType: 'json' | 'html', userId: IUser['_id']) => {
-	const roomList: (
-		| {
+	const roomList: 
+	{
 				roomId: string;
 				roomName: string;
 				userId: string | undefined;
 				exportedCount: number;
-				status: string;
+				status: 'pending' | 'exporting' | 'completed';
 				type: RoomType;
 				targetFile: string;
-		  }
-		| Record<string, never>
-	)[] = [];
+	}[] = [];
 
 	const cursor = Subscriptions.findByUserId(userId);
 	for await (const subscription of cursor) {
 		const roomData = await getRoomData(subscription.rid, userId);
+		if (!roomData) {
+			continue;
+		}
 		roomData.targetFile = `${(fileType === 'json' && roomData.roomName) || subscription.rid}.${fileType}`;
 
 		roomList.push(roomData);
@@ -200,7 +201,10 @@ const continueExportOperation = async function (exportOperation: IExportOperatio
 			}
 		}
 
-		const generatedFileName = uuidv4();
+		if (!exportOperation.generatedFileName) {
+			exportOperation.generatedFileName = uuidv4();
+			await ExportOperations.updateOperation(exportOperation);
+		}
 		const zipFolder = settings.get<string>('UserData_FileSystemZipPath')?.trim() || '/tmp/zipFiles';
 
 		if (exportOperation.status === 'downloading') {
@@ -208,7 +212,7 @@ const continueExportOperation = async function (exportOperation: IExportOperatio
 				await copyFileUpload(attachmentData, exportOperation.assetsPath);
 			}
 
-			const targetFile = joinPath(zipFolder, `${generatedFileName}.zip`);
+			const targetFile = joinPath(zipFolder, `${exportOperation.generatedFileName}.zip`);
 			await rm(targetFile, { force: true });
 
 			exportOperation.status = 'compressing';
@@ -217,7 +221,7 @@ const continueExportOperation = async function (exportOperation: IExportOperatio
 		if (exportOperation.status === 'compressing') {
 			await mkdir(zipFolder, { recursive: true });
 
-			exportOperation.generatedFile = joinPath(zipFolder, `${generatedFileName}.zip`);
+			exportOperation.generatedFile = joinPath(zipFolder, `${exportOperation.generatedFileName}.zip`);
 			try {
 				await access(exportOperation.generatedFile);
 			} catch (error) {
@@ -242,6 +246,10 @@ const continueExportOperation = async function (exportOperation: IExportOperatio
 		await ExportOperations.updateOperation(exportOperation);
 	} catch (e) {
 		console.error(e);
+		exportOperation.status = 'failed';
+		exportOperation.failReason = e instanceof Error ? e.message : String(e);
+		await ExportOperations.updateOperation(exportOperation);
+
 	}
 };
 
@@ -251,17 +259,12 @@ export async function processDataDownloads(): Promise<void> {
 		return;
 	}
 
-	if (operation.status === 'completed') {
-		return;
-	}
+	const isStale = operation.status !== 'pending' &&
+		moment().diff(moment(operation._updatedAt ?? operation.createdAt), 'days') > 1
 
-	if (operation.status !== 'pending') {
-		// If the operation has started but was not updated in over a day, then skip it
-		if (operation._updatedAt && moment().diff(moment(operation._updatedAt), 'days') > 1) {
-			operation.status = 'skipped';
-			await ExportOperations.updateOperation(operation);
-			return processDataDownloads();
-		}
+	if (isStale) {
+		await ExportOperations.markAsSkipped(operation._id);
+		return processDataDownloads();
 	}
 
 	await continueExportOperation(operation);

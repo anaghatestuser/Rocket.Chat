@@ -10,16 +10,16 @@ export const getRoomData = async (
 			roomName: string;
 			userId: string | undefined;
 			exportedCount: number;
-			status: string;
+			status: 'pending' | 'exporting' | 'completed';
 			type: RoomType;
 			targetFile: string;
 	  }
-	| Record<string, never>
+	| null
 > => {
 	const roomData = await Rooms.findOneById(roomId);
 
 	if (!roomData) {
-		return {};
+		return null;
 	}
 
 	const roomName = roomData.name && roomData.t !== 'd' ? roomData.name : roomId;
