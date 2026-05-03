@@ -38,8 +38,6 @@ function UserAvatarEditor({ currentUsername, username, avatarObj, setAvatarObj, 
 		const previous = previousAvatarObjRef.current;
 		previousAvatarObjRef.current = avatarObj;
 
-		// Form-level reset (cancel/save) cleared the avatar field — drop the local preview
-		// so the displayed avatar falls back to the user's saved one (via username + etag).
 		if (previous && !avatarObj) {
 			setNewAvatarSource(undefined);
 			setAvatarFromUrl('');
