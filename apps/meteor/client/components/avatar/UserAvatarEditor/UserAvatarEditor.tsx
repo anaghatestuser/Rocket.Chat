@@ -4,7 +4,7 @@ import { Field, FieldLabel, FieldRow, FieldError, TextInput } from '@rocket.chat
 import { UserAvatar } from '@rocket.chat/ui-avatar';
 import { useToastMessageDispatch, useSetting } from '@rocket.chat/ui-contexts';
 import type { ReactElement, ChangeEvent } from 'react';
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { UserAvatarSuggestion } from './UserAvatarSuggestion';
@@ -17,13 +17,14 @@ import { isValidImageFormat } from '../../../lib/utils/isValidImageFormat';
 type UserAvatarEditorProps = {
 	currentUsername: IUser['username'];
 	username: IUser['username'];
+	avatarObj?: AvatarObject;
 	setAvatarObj: (obj: AvatarObject) => void;
 	disabled?: boolean;
 	etag: IUser['avatarETag'];
 	name: IUser['name'];
 };
 
-function UserAvatarEditor({ currentUsername, username, setAvatarObj, name, disabled, etag }: UserAvatarEditorProps): ReactElement {
+function UserAvatarEditor({ currentUsername, username, avatarObj, setAvatarObj, name, disabled, etag }: UserAvatarEditorProps): ReactElement {
 	const { t } = useTranslation();
 	const useFullNameForDefaultAvatar = useSetting('UI_Use_Name_Avatar');
 	const rotateImages = useSetting('FileUpload_RotateImages');
@@ -31,6 +32,20 @@ function UserAvatarEditor({ currentUsername, username, setAvatarObj, name, disab
 	const [newAvatarSource, setNewAvatarSource] = useState<string>();
 	const dispatchToastMessage = useToastMessageDispatch();
 	const [avatarUrlError, setAvatarUrlError] = useState<string | undefined>(undefined);
+	const previousAvatarObjRef = useRef(avatarObj);
+
+	useEffect(() => {
+		const previous = previousAvatarObjRef.current;
+		previousAvatarObjRef.current = avatarObj;
+
+		// Form-level reset (cancel/save) cleared the avatar field — drop the local preview
+		// so the displayed avatar falls back to the user's saved one (via username + etag).
+		if (previous && !avatarObj) {
+			setNewAvatarSource(undefined);
+			setAvatarFromUrl('');
+			setAvatarUrlError(undefined);
+		}
+	}, [avatarObj]);
 
 	const setUploadedPreview = useCallback(
 		async (file: File, avatarObj: AvatarObject) => {
@@ -74,7 +89,8 @@ function UserAvatarEditor({ currentUsername, username, setAvatarObj, name, disab
 	};
 
 	const clickReset = (): void => {
-		setNewAvatarSource(`/avatar/%40${useFullNameForDefaultAvatar ? name : username}`);
+		const defaultAvatarUsername = useFullNameForDefaultAvatar ? name : username;
+		setNewAvatarSource(`/avatar/%40${defaultAvatarUsername}${etag ? `?etag=${etag}` : ''}`);
 		setAvatarObj('reset');
 	};
 
