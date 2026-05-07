@@ -43,6 +43,7 @@ export const useSingleFileInput = (
 			const formData = new FormData();
 			formData.append(fileField, fileInput.files[0]);
 			onSetFile(fileInput.files[0], formData);
+			fileInput.value = '';
 		};
 
 		fileInput.addEventListener('change', handleFiles, false);
@@ -52,7 +53,12 @@ export const useSingleFileInput = (
 		};
 	}, [fileField, fileType, onSetFile]);
 
-	const onClick = useEffectEvent(() => ref?.current?.click());
+	const onClick = useEffectEvent(() => {
+		if (ref.current) {
+			ref.current.value = '';
+		}
+		ref?.current?.click();
+	});
 	const reset = useEffectEvent(() => {
 		if (ref.current) {
 			ref.current.value = '';
