@@ -80,8 +80,8 @@ const RoomList = () => {
 						unreadCount={unreadCount}
 					/>
 				)}
-				renderItem={(item) => (
-					<RoomListRowWrapper>
+				renderItem={(item, _itemIndex, _group, _groupIndex, rowIndex) => (
+					<RoomListRowWrapper data-index={rowIndex}>
 						<RoomListRow data={itemData} item={item} />
 					</RoomListRowWrapper>
 				)}
