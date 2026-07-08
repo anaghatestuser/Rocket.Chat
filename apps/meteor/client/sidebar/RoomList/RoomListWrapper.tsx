@@ -6,7 +6,7 @@ import type { CustomContainerComponentProps } from 'virtua';
 
 import { useSidebarListNavigation } from './useSidebarListNavigation';
 
-type RoomListWrapperProps = CustomContainerComponentProps &
+export type RoomListWrapperProps = CustomContainerComponentProps &
 	Omit<HTMLAttributes<HTMLDivElement>, 'children' | 'style'> & {
 		'data-testid'?: string;
 	};
