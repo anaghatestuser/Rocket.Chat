@@ -40,6 +40,13 @@ Two refinements make this rule safe rather than a blanket "runtime wins":
   justification that the drop is intentional and harmless, backed by a test that pins the resulting
   shape — so the migration cannot silently immortalize an accidental regression as the contract.
 
+## Benefits
+
+- **One source of truth** - accessor behavior clearly defined in a single place.
+- **Dead code elimination** - existing unused accessor files can be erased.
+- **Less responsibility for subprocess controllers** - the whole `accessor:*` message family handling code is unnecessary
+- **Improved DX** - less proxies make for better LSP integration
+
 ---
 
 ## 1. Current architecture
@@ -74,7 +81,7 @@ boundary:
 Consequently, moving accessor logic into the subprocess **loses nothing permission-wise**, provided
 every side effect still flows through a `do*` bridge method.
 
-An important corollary: accessor-level validation (e.g. `RoomRead.getMessages` capping `limit` at
+An important consequence: accessor-level validation (e.g. `RoomRead.getMessages` capping `limit` at
 100) becomes *advisory* once it runs inside the sandbox — but it already is advisory today, because
 a subprocess can emit arbitrary `bridges:*` messages and bypass the host-side accessors entirely.
 Validation that is actually load-bearing must live in the bridges. See §7 (follow-ups).
@@ -323,40 +330,30 @@ Design points:
 
 ## 5. Cross-cutting design details
 
-### 5.1 `bridgeCall`: the runtime's bridge-call helper
+### 5.1 `RemoteBridges`: a typed bridge facade for the runtime
 
-Each runtime accessor turns a call into a `bridges:...` JSON-RPC message. Rather than have every
-accessor hand-roll that string plus the `sendRequest(...).then(r => r.result).catch(formatErrorResponse)`
-boilerplate, a single free helper `base-runtime/src/lib/bridges/bridgeCall.ts` owns the encoding:
+Today each runtime accessor hand-rolls its `bridges:...` message strings. To port ~30 host accessor
+classes with minimal diffs — and keep them readable against their git history — introduce
+`base-runtime/src/lib/bridges/RemoteBridges.ts`:
 
-```ts
-bridgeCall<T = unknown>(senderFn, bridge: BridgeName, method: `do${string}`, ...params): Promise<T>
-```
+- Getters mirroring the `AppBridges` surface the accessors use (`getMessageBridge()`,
+  `getRoomBridge()`, …, `getAppResourceBridge()`).
+- Each getter returns a `Proxy` that turns `doX(...args)` into
+  `sendRequest({ method: 'bridges:<getter>:doX', params: args })`, unwraps `response.result`, and
+  maps errors through `formatErrorResponse`.
+- Only `do*` method names are allowed (mirrors the host gate; fails fast in the runtime).
 
-- `bridge` is a `BridgeName` union (the `AppBridges` getter names plus `getAppResourceBridge`); `method`
-  is constrained to `` `do${string}` `` at **compile time** — the runtime `do*` gate the host enforces
-  is thus checked statically here.
-- It sends `{ method: 'bridges:<bridge>:<method>', params }`, unwraps `response.result`, and maps
-  errors through `formatErrorResponse`. It is the single place that knows the on-the-wire encoding.
-- Accessors receive the `senderFn` (`typeof Messenger.sendRequest`) and call
-  `bridgeCall(this.senderFn, 'getUserBridge', 'doGetById', id, 'APP_ID')`. Their *public* type safety
-  comes from `implements I*` (the definition interfaces), not from the bridge call.
+Ported accessors then keep their host shape (`constructor(bridge, appId)`,
+`this.bridge.doGetById(id, this.appId)`) with `appId = 'APP_ID'`. Existing runtime accessors
+(`Http`, `Notifier`, `Modify*`) are refactored onto the same facade, deleting their bespoke
+`senderFn` plumbing.
 
-> **History:** this replaced an earlier `RemoteBridges` façade — a class with 25 getters each returning
-> a `Proxy` whose `do*` trap built the message. The façade's value was letting a ported accessor keep
-> its host call shape (`this.bridge.doGetById(id, appId)`) verbatim, which eased the mechanical Phase 1–2
-> ports and the parity harness. But its `RemoteBridge` type was an index signature over `unknown`
-> (`{ [m: \`do${string}\`]: (...p: unknown[]) => Promise<unknown> }`), so it provided **no** compile-time
-> arg/return typing — every call site cast `as Promise<T>` regardless. Once the host accessors were
-> deleted (Phase 5), the "keep the host shape" rationale was spent, leaving proxy indirection and ~130
-> lines of getter boilerplate paying for nothing the helper doesn't. The helper is simpler, drops the
-> `as Promise<T>` casts via its `<T>` return generic, and moves the `do*` gate from runtime to compile
-> time.
-
-**`bridgeCall` must not auto-inject `'APP_ID'`.** Identity is passed *explicitly* by each accessor
-(positionally, exactly as the host accessor did), so a faithful copy keeps caller-identity params
-carrying the `'APP_ID'` sentinel and leaves app-supplied argument-appIds raw *by construction*.
-Centralizing injection would make the argument-appId exceptions (below) the dangerous default.
+**The facade must not auto-inject `'APP_ID'`.** Identity is passed *explicitly* by each ported
+accessor (positionally, exactly as the host accessor did), so a faithful copy keeps caller-identity
+params carrying the `'APP_ID'` sentinel and leaves app-supplied argument-appIds raw *by
+construction*. Centralizing injection in the facade is cleaner but would make the argument-appId
+exceptions (below) the dangerous default — a mechanical port across ~30 classes must not depend on
+the facade guessing which appIds are identity vs. argument.
 
 ### 5.2 `APP_ID` placeholder everywhere
 
@@ -498,9 +495,7 @@ since consolidating more logic into the runtime makes the assumption more load-b
    separate from the Phase 4 message-path teardown because it touches the sandbox-execution core.
    (The parity harness is **not** removed — it became a permanent test utility the base-runtime
    accessor tests depend on.)
-5. **Multi-app-per-process** would require replacing `AppObjectRegistry`'s global `id` — explicitly
-   not attempted here.
-6. **Consolidated host↔subprocess protocol/SDK** — a single typed manifest of every host-bound method
+5. **Consolidated host↔subprocess protocol/SDK** — a single typed manifest of every host-bound method
    and its accepted params (the §5.2 explicit method/exception list is the seed), replacing today's
    hand-rolled message strings and per-param normalization judgment with a declared contract. A
    phase *after* this migration, not a prerequisite; this work should produce the explicit list, the
@@ -622,15 +617,8 @@ returning the bridge value, matching the interface.
    + the `restarting` guard keyed on `AppResourceBridge.REGISTRATION_METHODS`. Permission/conflict
    semantics are unchanged because each method calls the same manager the host accessor used (the
    video-conf/outbound `PermissionDeniedError` throw and the UI log-and-refuse both propagate as
-   before). No `apps/meteor` orchestrator changes needed.
-
-   **Ownership (revised):** the bridge is stateless — every method takes the `appId` as an argument
-   and delegates to an `AppManager`-owned manager, so no per-app or per-subprocess state exists. It is
-   therefore constructed **once** by `AppManager` (`getAppResourceBridge()`) and the shared instance is
-   consumed by every `BaseRuntimeSubprocessController` (the controller field now holds
-   `manager.getAppResourceBridge()` rather than a `new AppResourceBridge(manager)` per controller).
-   This matches the §4 "instantiated by `AppManager`" design point and removes the tight coupling of a
-   bridge lifetime to each subprocess controller.
+   before). The `AppManager` instance is passed to the bridge in the controller constructor — no
+   `apps/meteor` orchestrator changes needed.
 2. ✅ Runtime: rewrote `getConfigurationExtend` (ui/settings/externalComponents/api/scheduler/
    videoConfProviders/outboundCommunication/slashCommands), `getConfigurationModify`
    (slashCommands → modify/enable/disable; scheduler → local `SchedulerModify`), and the app-settings
