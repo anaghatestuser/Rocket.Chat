@@ -323,30 +323,40 @@ Design points:
 
 ## 5. Cross-cutting design details
 
-### 5.1 `RemoteBridges`: a typed bridge facade for the runtime
+### 5.1 `bridgeCall`: the runtime's bridge-call helper
 
-Today each runtime accessor hand-rolls its `bridges:...` message strings. To port ~30 host accessor
-classes with minimal diffs — and keep them readable against their git history — introduce
-`base-runtime/src/lib/bridges/RemoteBridges.ts`:
+Each runtime accessor turns a call into a `bridges:...` JSON-RPC message. Rather than have every
+accessor hand-roll that string plus the `sendRequest(...).then(r => r.result).catch(formatErrorResponse)`
+boilerplate, a single free helper `base-runtime/src/lib/bridges/bridgeCall.ts` owns the encoding:
 
-- Getters mirroring the `AppBridges` surface the accessors use (`getMessageBridge()`,
-  `getRoomBridge()`, …, `getAppResourceBridge()`).
-- Each getter returns a `Proxy` that turns `doX(...args)` into
-  `sendRequest({ method: 'bridges:<getter>:doX', params: args })`, unwraps `response.result`, and
-  maps errors through `formatErrorResponse`.
-- Only `do*` method names are allowed (mirrors the host gate; fails fast in the runtime).
+```ts
+bridgeCall<T = unknown>(senderFn, bridge: BridgeName, method: `do${string}`, ...params): Promise<T>
+```
 
-Ported accessors then keep their host shape (`constructor(bridge, appId)`,
-`this.bridge.doGetById(id, this.appId)`) with `appId = 'APP_ID'`. Existing runtime accessors
-(`Http`, `Notifier`, `Modify*`) are refactored onto the same facade, deleting their bespoke
-`senderFn` plumbing.
+- `bridge` is a `BridgeName` union (the `AppBridges` getter names plus `getAppResourceBridge`); `method`
+  is constrained to `` `do${string}` `` at **compile time** — the runtime `do*` gate the host enforces
+  is thus checked statically here.
+- It sends `{ method: 'bridges:<bridge>:<method>', params }`, unwraps `response.result`, and maps
+  errors through `formatErrorResponse`. It is the single place that knows the on-the-wire encoding.
+- Accessors receive the `senderFn` (`typeof Messenger.sendRequest`) and call
+  `bridgeCall(this.senderFn, 'getUserBridge', 'doGetById', id, 'APP_ID')`. Their *public* type safety
+  comes from `implements I*` (the definition interfaces), not from the bridge call.
 
-**The facade must not auto-inject `'APP_ID'`.** Identity is passed *explicitly* by each ported
-accessor (positionally, exactly as the host accessor did), so a faithful copy keeps caller-identity
-params carrying the `'APP_ID'` sentinel and leaves app-supplied argument-appIds raw *by
-construction*. Centralizing injection in the facade is cleaner but would make the argument-appId
-exceptions (below) the dangerous default — a mechanical port across ~30 classes must not depend on
-the facade guessing which appIds are identity vs. argument.
+> **History:** this replaced an earlier `RemoteBridges` façade — a class with 25 getters each returning
+> a `Proxy` whose `do*` trap built the message. The façade's value was letting a ported accessor keep
+> its host call shape (`this.bridge.doGetById(id, appId)`) verbatim, which eased the mechanical Phase 1–2
+> ports and the parity harness. But its `RemoteBridge` type was an index signature over `unknown`
+> (`{ [m: \`do${string}\`]: (...p: unknown[]) => Promise<unknown> }`), so it provided **no** compile-time
+> arg/return typing — every call site cast `as Promise<T>` regardless. Once the host accessors were
+> deleted (Phase 5), the "keep the host shape" rationale was spent, leaving proxy indirection and ~130
+> lines of getter boilerplate paying for nothing the helper doesn't. The helper is simpler, drops the
+> `as Promise<T>` casts via its `<T>` return generic, and moves the `do*` gate from runtime to compile
+> time.
+
+**`bridgeCall` must not auto-inject `'APP_ID'`.** Identity is passed *explicitly* by each accessor
+(positionally, exactly as the host accessor did), so a faithful copy keeps caller-identity params
+carrying the `'APP_ID'` sentinel and leaves app-supplied argument-appIds raw *by construction*.
+Centralizing injection would make the argument-appId exceptions (below) the dangerous default.
 
 ### 5.2 `APP_ID` placeholder everywhere
 
