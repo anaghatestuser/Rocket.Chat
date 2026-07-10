@@ -36,8 +36,7 @@ class MediaCallDirector {
 
 		const modified = await this.hangupCallById(call._id, { endedBy, reason });
 		if (modified) {
-			await actorAgent.onCallEnded(call._id);
-			await actorAgent.oppositeAgent?.onCallEnded(call._id);
+			await this.triggerOnCallEnded(call, actorAgent);
 		}
 	}
 
@@ -208,7 +207,16 @@ class MediaCallDirector {
 		callerAgent.oppositeAgent = calleeAgent;
 		calleeAgent.oppositeAgent = callerAgent;
 
-		const allowedFeatures = features.filter((feature) => getMediaCallServer().isFeatureAvailableForUser(caller.id, feature));
+		const forbiddenFeatures: CallFeature[] = [];
+		if (parentCallId) {
+			// Transferred calls can not be escalated yet
+			forbiddenFeatures.push('conference-escalation');
+		}
+
+		const participants = [caller, callee];
+		const allowedFeatures = features.filter(
+			(feature) => !forbiddenFeatures.includes(feature) && getMediaCallServer().isFeatureAvailableForParticipants(feature, participants),
+		);
 		const call: Omit<IMediaCall, '_updatedAt'> = {
 			// Use UUIDs to identify all media calls, for better compatibility with libs that require it (such as React Native's CallKit)
 			_id: randomUUID(),
@@ -452,6 +460,22 @@ class MediaCallDirector {
 		} catch (err) {
 			logger.error({ msg: 'Failed to terminate call.', err, callId: call._id, params });
 			return modified;
+		}
+	}
+
+	private async getAgentFromCall(call: IMediaCall, role: CallRole): Promise<IMediaCallAgent | null> {
+		return this.cast.getAgentFromCall(call, role).catch(() => null);
+	}
+
+	private async triggerOnCallEnded(call: IMediaCall, agent: IMediaCallAgent): Promise<void> {
+		await agent.onCallEnded(call._id);
+		if (agent.oppositeAgent) {
+			return agent.oppositeAgent.onCallEnded(call._id);
+		}
+
+		const oppositeAgent = await this.getAgentFromCall(call, agent.oppositeRole);
+		if (oppositeAgent) {
+			await oppositeAgent?.onCallEnded(call._id);
 		}
 	}
 }
