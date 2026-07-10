@@ -3,8 +3,11 @@ import { describe, it } from 'mocha';
 
 import { AppContactsConverter } from '../../../../../app/apps/server/converters/contacts';
 import { AppDepartmentsConverter } from '../../../../../app/apps/server/converters/departments';
+import { AppMessagesConverter } from '../../../../../app/apps/server/converters/messages';
 import { AppRolesConverter } from '../../../../../app/apps/server/converters/roles';
+import { AppRoomsConverter } from '../../../../../app/apps/server/converters/rooms';
 import { AppSettingsConverter } from '../../../../../app/apps/server/converters/settings';
+import { AppThreadsConverter } from '../../../../../app/apps/server/converters/threads';
 import { AppUploadsConverter } from '../../../../../app/apps/server/converters/uploads';
 import { AppUsersConverter } from '../../../../../app/apps/server/converters/users';
 import { AppVideoConferencesConverter } from '../../../../../app/apps/server/converters/videoConferences';
@@ -25,12 +28,14 @@ const updated = new Date('2024-02-02T00:00:00.000Z');
 
 const json = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
 
-// A stub orchestrator: only `uploads.convertToApp` reaches cross-converters, and it just needs
-// the room/user/visitor lookups to resolve deterministically.
+// A stub orchestrator whose cross-converter lookups resolve deterministically, so the decode
+// direction of the cross-converter converters (uploads/rooms/messages) can be snapshotted without a
+// database.
 const stubOrch: any = {
 	getConverters: () => ({
 		get: (key: string) => ({
 			convertById: async (id: string) => ({ __converted: key, id }),
+			convertToApp: (u: any) => ({ __convertedToApp: key, id: u?._id }),
 			convertByToken: async (token: string) => ({ __converted: key, token }),
 		}),
 	}),
@@ -569,6 +574,293 @@ describe('apps converters — golden snapshots (pre-codec behaviour)', () => {
 				userId: 'user-1',
 				visitorToken: 'tok-abc',
 				extraUpload: true,
+			});
+		});
+	});
+});
+
+/*
+ * Decode-direction golden snapshots for the async, cross-converter converters (rooms, messages,
+ * threads). These are the highest-risk converters for mapping drift (the `transformMappedData` ->
+ * `mappedDecodeAsync` swap), yet previously had no golden coverage. Cross-converter lookups resolve
+ * through `stubOrch`, so these snapshots run without a database.
+ */
+describe('apps converters — decode golden snapshots (rooms/messages/threads)', () => {
+	describe('AppRoomsConverter.convertRoom', () => {
+		const converter = new AppRoomsConverter(stubOrch);
+
+		it('maps a channel room: renames, boolean/type function fields, creator lookup, bucket', async () => {
+			const result = await converter.convertRoom({
+				_id: 'GENERAL',
+				t: 'c',
+				fname: 'General',
+				name: 'general',
+				u: { _id: 'owner-1' },
+				msgs: 10,
+				ts,
+				_updatedAt: updated,
+				default: true,
+				ro: false,
+				customFields: { a: 1 },
+				teamId: 'team-1',
+				teamMain: true,
+				federated: false,
+				lastMessage: { _id: 'lm-1' },
+			} as any);
+
+			expect(json(result)).to.deep.equal({
+				id: 'GENERAL',
+				displayName: 'General',
+				slugifiedName: 'general',
+				messageCount: 10,
+				createdAt: '2024-01-01T00:00:00.000Z',
+				updatedAt: '2024-02-02T00:00:00.000Z',
+				customFields: { a: 1 },
+				teamId: 'team-1',
+				isTeamMain: true,
+				isFederated: false,
+				isDefault: true,
+				isReadOnly: false,
+				displaySystemMessages: true,
+				type: 'c',
+				creator: { __converted: 'users', id: 'owner-1' },
+				_unmappedProperties_: { lastMessage: { _id: 'lm-1' } },
+			});
+		});
+
+		it('maps a livechat room: visitor/contact/department/closedBy/servedBy/responseBy/parentRoom + secure fields', async () => {
+			const result = await converter.convertRoom({
+				_id: 'lc-1',
+				t: 'l',
+				fname: 'Chat',
+				msgs: 3,
+				ts,
+				_updatedAt: updated,
+				closer: 'user',
+				closedBy: { _id: 'closer-1' },
+				servedBy: { _id: 'agent-1' },
+				responseBy: { _id: 'resp-1' },
+				v: { _id: 'visitor-1', phone: '+15550000', lastMessageTs: ts },
+				departmentId: 'dep-1',
+				contactId: 'contact-1',
+				prid: 'parent-1',
+				open: true,
+				waitingResponse: true,
+				sysMes: false,
+				abacAttributes: { level: 'secret' },
+				spare: 'keep',
+			} as any);
+
+			expect(json(result)).to.deep.equal({
+				'id': 'lc-1',
+				'displayName': 'Chat',
+				'messageCount': 3,
+				'createdAt': '2024-01-01T00:00:00.000Z',
+				'updatedAt': '2024-02-02T00:00:00.000Z',
+				'isWaitingResponse': true,
+				'isOpen': true,
+				'closer': 'user',
+				'isDefault': false,
+				'isReadOnly': false,
+				'displaySystemMessages': false,
+				'type': 'l',
+				'visitor': { __converted: 'visitors', id: 'visitor-1' },
+				'contact': { __converted: 'contacts', id: 'contact-1' },
+				'visitorChannelInfo': { phone: '+15550000', lastMessageTs: '2024-01-01T00:00:00.000Z' },
+				'department': { __converted: 'departments', id: 'dep-1' },
+				'closedBy': { __converted: 'users', id: 'closer-1' },
+				'servedBy': { __converted: 'users', id: 'agent-1' },
+				'responseBy': { __converted: 'users', id: 'resp-1' },
+				'parentRoom': { __converted: 'rooms', id: 'parent-1' },
+				'@@SecureFields': [{ permission: 'abac.read', name: 'abacAttributes', value: { level: 'secret' } }],
+				'_unmappedProperties_': {
+					v: { _id: 'visitor-1', phone: '+15550000', lastMessageTs: '2024-01-01T00:00:00.000Z' },
+					contactId: 'contact-1',
+					spare: 'keep',
+				},
+			});
+		});
+	});
+
+	describe('AppRoomsConverter.convertRoomRaw', () => {
+		const converter = new AppRoomsConverter(stubOrch);
+
+		it('maps a raw room without cross-converter resolution (inline user/visitor lookups)', async () => {
+			const result = await converter.convertRoomRaw({
+				_id: 'lc-2',
+				t: 'l',
+				fname: 'Raw',
+				msgs: 1,
+				ts,
+				_updatedAt: updated,
+				v: { _id: 'visitor-2', username: 'guest', extra: 'x' },
+				closer: 'visitor',
+				closedBy: { _id: 'visitor-2', username: 'guest' },
+				u: { _id: 'owner-2', username: 'owner', name: 'Owner' },
+				leftover: true,
+			} as any);
+
+			expect(json(result)).to.deep.equal({
+				id: 'lc-2',
+				displayName: 'Raw',
+				messageCount: 1,
+				createdAt: '2024-01-01T00:00:00.000Z',
+				updatedAt: '2024-02-02T00:00:00.000Z',
+				closer: 'visitor',
+				visitor: { id: 'visitor-2', username: 'guest', extra: 'x' },
+				displaySystemMessages: true,
+				type: 'l',
+				creator: { _id: 'owner-2', username: 'owner', name: 'Owner' },
+				closedBy: { _id: 'visitor-2', username: 'guest' },
+				_unmappedProperties_: { leftover: true },
+			});
+		});
+	});
+
+	describe('AppMessagesConverter.convertMessage', () => {
+		const converter = new AppMessagesConverter(stubOrch);
+
+		it('maps a message: room/editor/sender lookups, attachment sub-map, bucket', async () => {
+			const result = await converter.convertMessage({
+				_id: 'msg-1',
+				rid: 'GENERAL',
+				tmid: 'thread-1',
+				u: { _id: 'user-1', username: 'u1' },
+				msg: 'hello',
+				ts,
+				_updatedAt: updated,
+				t: 'p',
+				editedBy: { _id: 'editor-1' },
+				editedAt: updated,
+				emoji: ':smile:',
+				alias: 'alias-1',
+				groupable: false,
+				attachments: [
+					{
+						text: 'attachment text',
+						ts,
+						author_name: 'Author',
+						author_link: 'http://a',
+						author_icon: 'http://i',
+						title: 'Title',
+						title_link: 'http://t',
+						image_url: 'http://img',
+						fields: [{ title: 'f', value: 'v' }],
+					},
+				],
+				spare: 'keep',
+			} as any);
+
+			expect(json(result)).to.deep.equal({
+				id: 'msg-1',
+				threadId: 'thread-1',
+				text: 'hello',
+				createdAt: '2024-01-01T00:00:00.000Z',
+				updatedAt: '2024-02-02T00:00:00.000Z',
+				editedAt: '2024-02-02T00:00:00.000Z',
+				emoji: ':smile:',
+				alias: 'alias-1',
+				groupable: false,
+				type: 'p',
+				room: { __converted: 'rooms', id: 'GENERAL' },
+				editor: { __converted: 'users', id: 'editor-1' },
+				attachments: [
+					{
+						text: 'attachment text',
+						imageUrl: 'http://img',
+						fields: [{ title: 'f', value: 'v' }],
+						author: { name: 'Author', link: 'http://a', icon: 'http://i' },
+						title: { value: 'Title', link: 'http://t' },
+						timestamp: '2024-01-01T00:00:00.000Z',
+						_unmappedProperties_: {},
+					},
+				],
+				sender: { __converted: 'users', id: 'user-1' },
+				_unmappedProperties_: { spare: 'keep' },
+			});
+		});
+	});
+
+	describe('AppMessagesConverter.convertMessageRaw', () => {
+		const converter = new AppMessagesConverter(stubOrch);
+
+		it('maps a raw message (roomId/editor/sender/threadMsgCount pass-through, bucket)', async () => {
+			const result = await converter.convertMessageRaw({
+				_id: 'msg-2',
+				rid: 'GENERAL',
+				u: { _id: 'user-2' },
+				msg: 'raw',
+				ts,
+				_updatedAt: updated,
+				t: 'p',
+				tcount: 4,
+				editedBy: { _id: 'editor-2' },
+				leftover: 1,
+			} as any);
+
+			expect(json(result)).to.deep.equal({
+				id: 'msg-2',
+				text: 'raw',
+				createdAt: '2024-01-01T00:00:00.000Z',
+				updatedAt: '2024-02-02T00:00:00.000Z',
+				roomId: 'GENERAL',
+				editor: { _id: 'editor-2' },
+				sender: { _id: 'user-2' },
+				threadMsgCount: 4,
+				type: 'p',
+				_unmappedProperties_: { leftover: 1 },
+			});
+		});
+	});
+
+	describe('AppThreadsConverter.convertMessage', () => {
+		const converter = new AppThreadsConverter(stubOrch);
+		const convertUserById = (async (id: string) => ({ __converted: 'users', id })) as any;
+		const convertToApp = ((u: any) => ({ __convertedToApp: 'users', id: u?._id })) as any;
+
+		it('maps a thread reply: injected room, editor/sender via passed-in lookups, attachment sub-map, bucket', async () => {
+			const result = await converter.convertMessage(
+				{
+					_id: 'tmsg-1',
+					rid: 'GENERAL',
+					tmid: 'thread-1',
+					u: { _id: 'user-3', username: 'u3' },
+					msg: 'reply',
+					ts,
+					_updatedAt: updated,
+					editedBy: { _id: 'editor-3' },
+					editedAt: updated,
+					attachments: [{ text: 'a', ts, title: 'T', title_link: 'http://t' }],
+					spare: 'keep',
+				} as any,
+				{ id: 'GENERAL' } as any,
+				convertUserById,
+				convertToApp,
+			);
+
+			expect(json(result)).to.deep.equal({
+				id: 'tmsg-1',
+				threadId: 'thread-1',
+				text: 'reply',
+				createdAt: '2024-01-01T00:00:00.000Z',
+				updatedAt: '2024-02-02T00:00:00.000Z',
+				editedAt: '2024-02-02T00:00:00.000Z',
+				room: { id: 'GENERAL' },
+				attachments: [
+					{
+						text: 'a',
+						title: { value: 'T', link: 'http://t' },
+						timestamp: '2024-01-01T00:00:00.000Z',
+						_unmappedProperties_: {},
+					},
+				],
+				sender: { __converted: 'users', id: 'user-3' },
+				_unmappedProperties_: {
+					rid: 'GENERAL',
+					u: { _id: 'user-3', username: 'u3' },
+					editedBy: { _id: 'editor-3' },
+					spare: 'keep',
+				},
 			});
 		});
 	});
