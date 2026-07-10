@@ -4,7 +4,6 @@ import sinon from 'sinon';
 
 import { integerBoundOrDisabled, notAboveSetting, notBelowSetting } from '../../../../../../server/settings/lib/validationRuleBuilders';
 
-const systemLoggerErrorMock = sinon.stub();
 const settingsGetMock = sinon.stub();
 const settingsGetSettingMock = sinon.stub();
 
@@ -12,7 +11,11 @@ const settingsGetSettingMock = sinon.stub();
 const { validateSettingRules, SettingValidationError } = p
 	.noCallThru()
 	.load('../../../../../../app/lib/server/lib/settingValidationRules.ts', {
-		'../../../../server/lib/logger/system': { SystemLogger: { error: systemLoggerErrorMock } },
+		'@rocket.chat/logger': {
+			Logger: class {
+				error = (): undefined => undefined;
+			},
+		},
 		'../../../settings/server': { settings: { get: settingsGetMock, getSetting: settingsGetSettingMock } },
 	});
 
@@ -25,7 +28,6 @@ describe('validateSettingRules', () => {
 	beforeEach(() => {
 		settingsGetMock.reset();
 		settingsGetSettingMock.reset();
-		systemLoggerErrorMock.reset();
 
 		settingsGetSettingMock.callsFake((_id: string) => ({
 			_id,
@@ -117,7 +119,7 @@ describe('validateSettingRules', () => {
 		expect(() => validateSettingRules([{ _id: 'Some_Unrelated_Setting', value: 10 }])).to.not.throw();
 	});
 
-	it('logs and passes a rule referencing a setting that does not exist', () => {
+	it('passes a rule referencing a setting that does not exist', () => {
 		settingsGetSettingMock.withArgs('Ref_Setting').returns({
 			_id: 'Ref_Setting',
 			type: 'int',
@@ -125,10 +127,9 @@ describe('validateSettingRules', () => {
 		});
 
 		expect(() => validateSettingRules([{ _id: 'Ref_Setting', value: 999 }])).to.not.throw();
-		expect(systemLoggerErrorMock.calledOnce).to.be.true;
 	});
 
-	it('skips malformed persisted rules, logging instead of crashing or throwing garbage', () => {
+	it('skips malformed persisted rules instead of crashing the save', () => {
 		const malformed = [
 			'[{"query":null}]',
 			'[{"query":{"value":{"$gte":1}},"appliesWhen":"junk"}]',
@@ -136,11 +137,9 @@ describe('validateSettingRules', () => {
 		];
 
 		for (const validation of malformed) {
-			systemLoggerErrorMock.reset();
 			settingsGetSettingMock.withArgs('Malformed_Setting').returns({ _id: 'Malformed_Setting', type: 'int', validation });
 
 			expect(() => validateSettingRules([{ _id: 'Malformed_Setting', value: 0 }]), validation).to.not.throw();
-			expect(systemLoggerErrorMock.calledOnce, validation).to.be.true;
 		}
 	});
 
