@@ -7342,5 +7342,21 @@
   "Avatar_preview_updated": "Avatar preview updated",
   "Select_message_from_user": "Select message from {{username}}",
   "Select_message_from_user_with_preview": "Select message from {{username}}: {{message}}",
-  "current": "current"
+  "current": "current",
+  "Background_Jobs": "Background Jobs",
+  "Interval": "Interval",
+  "Job_Disabled_Successfully": "Job disabled successfully",
+  "Job_Enabled_Successfully": "Job enabled successfully",
+  "Job_Info": "Job Info",
+  "Job_Triggered_Successfully": "Job triggered successfully",
+  "Last_Run": "Last Run",
+  "Next_Run": "Next Run",
+  "No_background_jobs_found": "No background jobs found",
+  "No_history_available": "No history available",
+  "Run_now": "Run now",
+  "Background_Job_Status_running": "Running",
+  "Background_Job_Status_scheduled": "Scheduled",
+  "Background_Job_Status_completed": "Completed",
+  "Background_Job_Status_failed": "Failed",
+  "Background_Job_Status_disabled": "Disabled"
 }
