@@ -60,7 +60,7 @@ type TypingState = {
 	hideplaceholder: boolean;
 };
 
-const reducer = (_: unknown, event: FormEvent<HTMLDivElement>): TypingState => {
+const reducer = (_: unknown, event: FormEvent<HTMLElement>): TypingState => {
 	const target = event.target as HTMLDivElement;
 	const { childNodes } = target;
 
