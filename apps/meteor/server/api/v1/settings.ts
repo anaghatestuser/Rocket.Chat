@@ -30,8 +30,8 @@ import { notifyOnSettingChanged, notifyOnSettingChangedById } from '../../../app
 import { SettingsEvents, settings } from '../../../app/settings/server';
 import { setValue } from '../../../app/settings/server/raw';
 import { hasPermissionAsync } from '../../lib/authorization/hasPermission';
-import { disableCustomScripts } from '../../lib/shared/disableCustomScripts';
 import { refreshLoginServices } from '../../lib/refreshLoginServices';
+import { disableCustomScripts } from '../../lib/shared/disableCustomScripts';
 import { addOAuthServiceMethod } from '../../meteor-methods/auth/addOAuthService';
 import { removeCustomOAuthSettings } from '../../meteor-methods/auth/removeOAuthService';
 import { updateAuditedByUser } from '../../settings/lib/auditedSettingUpdates';
