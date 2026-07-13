@@ -10,6 +10,7 @@ import { Meteor } from 'meteor/meteor';
 import moment from 'moment';
 
 import { RateLimiter } from '../../../app/lib/server/lib';
+import { methodDeprecationLogger } from '../../../app/lib/server/lib/deprecationWarningLogger';
 import { applyAirGappedRestrictionsValidation } from '../../../app/license/server/airGappedRestrictionsWrapper';
 import { metrics } from '../../../app/metrics/server';
 import { settings } from '../../../app/settings/server';
@@ -136,6 +137,8 @@ declare module '@rocket.chat/ddp-client' {
 
 Meteor.methods<ServerMethods>({
 	async sendMessage(message, previewUrls) {
+		methodDeprecationLogger.method('sendMessage', '9.0.0', '/v1/chat.sendMessage');
+
 		check(message, {
 			_id: Match.Maybe(String),
 			rid: Match.Maybe(String),
