@@ -1,0 +1,160 @@
+import { Tag, Box, Pagination } from '@rocket.chat/fuselage';
+import { useMediaQuery } from '@rocket.chat/fuselage-hooks';
+import {
+	GenericTable,
+	GenericTableBody,
+	GenericTableCell,
+	GenericTableHeader,
+	GenericTableHeaderCell,
+	GenericTableLoadingTable,
+	GenericTableRow,
+	usePagination,
+} from '@rocket.chat/ui-client';
+import type { TranslationKey } from '@rocket.chat/ui-contexts';
+import { useEndpoint, useRouter } from '@rocket.chat/ui-contexts';
+import { useQuery } from '@tanstack/react-query';
+import { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
+
+import type { BackgroundJobsTab } from './BackgroundJobsPage';
+import BackgroundJobsTableFilters from './BackgroundJobsTableFilters';
+import { statusVariant, useTranslateInterval } from './helpers';
+import GenericNoResults from '../../../components/GenericNoResults';
+import { useFormatDateAndTime } from '../../../hooks/useFormatDateAndTime';
+import { useTimeAgo } from '../../../hooks/useTimeAgo';
+
+type BackgroundJobsTableProps = {
+	tab: BackgroundJobsTab;
+};
+
+const BackgroundJobsTable = ({ tab }: BackgroundJobsTableProps) => {
+	const { t } = useTranslation();
+	const router = useRouter();
+	const [, setSearchTerm] = useState('');
+	const formatDateAndTime = useFormatDateAndTime();
+	const timeAgo = useTimeAgo();
+	const translateInterval = useTranslateInterval();
+	const isDesktopOrLarger = useMediaQuery('(min-width: 1024px)');
+	const { current, itemsPerPage, setItemsPerPage, setCurrent, ...paginationProps } = usePagination();
+
+	const handleClick = (jobName: string): void => {
+		router.navigate({
+			name: 'admin-background-jobs',
+			params: {
+				context: 'info',
+				id: jobName,
+			},
+		});
+	};
+
+	useEffect(() => {
+		setCurrent(0);
+	}, [tab, setCurrent]);
+
+	const getCoreJobs = useEndpoint('GET', '/v1/cron.jobs');
+	const getAppJobs = useEndpoint('GET', '/v1/cron.appjobs');
+
+	const { data, isLoading, isSuccess, isError } = useQuery({
+		queryKey: ['cron-jobs', tab, current, itemsPerPage],
+		queryFn: async () => {
+			const params = { offset: current, count: itemsPerPage };
+			if (tab === 'apps') {
+				return getAppJobs(params);
+			}
+			if (tab === 'omnichannel') {
+				return { jobs: [], total: 0 };
+			}
+			return getCoreJobs(params);
+		},
+		meta: {
+			apiErrorToastMessage: true,
+		},
+	});
+
+	const jobs = data?.jobs || [];
+
+	return (
+		<>
+			<BackgroundJobsTableFilters setSearchTerm={setSearchTerm} />
+			{isError && (
+				<Box display='flex' justifyContent='center' height='full'>
+					<GenericNoResults icon='warning' title={t('Something_went_wrong')} />
+				</Box>
+			)}
+			{isSuccess && jobs.length === 0 && (
+				<Box display='flex' justifyContent='center' height='full'>
+					<GenericNoResults title={t('No_background_jobs_found')} />
+				</Box>
+			)}
+			{isLoading && (
+				<GenericTable>
+					<GenericTableHeader>
+						<GenericTableHeaderCell>{t('Name')}</GenericTableHeaderCell>
+						<GenericTableHeaderCell w='x120'>{t('Status')}</GenericTableHeaderCell>
+						{isDesktopOrLarger && (
+							<>
+								<GenericTableHeaderCell>{t('Last_Run')}</GenericTableHeaderCell>
+								<GenericTableHeaderCell>{t('Next_Run')}</GenericTableHeaderCell>
+							</>
+						)}
+						<GenericTableHeaderCell>{t('Interval')}</GenericTableHeaderCell>
+					</GenericTableHeader>
+					<GenericTableBody>
+						<GenericTableLoadingTable headerCells={isDesktopOrLarger ? 5 : 3} />
+					</GenericTableBody>
+				</GenericTable>
+			)}
+			{isSuccess && jobs.length > 0 && (
+				<>
+					<GenericTable>
+						<GenericTableHeader>
+							<GenericTableHeaderCell>{t('Name')}</GenericTableHeaderCell>
+							<GenericTableHeaderCell w='x120'>{t('Status')}</GenericTableHeaderCell>
+							{isDesktopOrLarger && (
+								<>
+									<GenericTableHeaderCell>{t('Last_Run')}</GenericTableHeaderCell>
+									<GenericTableHeaderCell>{t('Next_Run')}</GenericTableHeaderCell>
+								</>
+							)}
+							<GenericTableHeaderCell>{t('Interval')}</GenericTableHeaderCell>
+						</GenericTableHeader>
+						<GenericTableBody>
+							{jobs.map((job) => (
+								<GenericTableRow key={job._id} tabIndex={0} role='link' action onClick={() => handleClick(job.name)}>
+									<GenericTableCell withTruncatedText fontScale='p2'>
+										{job.name}
+									</GenericTableCell>
+									<GenericTableCell>
+										<Box display='flex'>
+											<Tag variant={statusVariant(job.status)}>
+												{job.status ? t(`Background_Job_Status_${job.status}` as TranslationKey) : t('Unknown')}
+											</Tag>
+										</Box>
+									</GenericTableCell>
+									{isDesktopOrLarger && (
+										<>
+											<GenericTableCell withTruncatedText>{job.lastRunAt ? timeAgo(job.lastRunAt) : ''}</GenericTableCell>
+											<GenericTableCell withTruncatedText>{job.nextRunAt ? formatDateAndTime(job.nextRunAt) : ''}</GenericTableCell>
+										</>
+									)}
+									<GenericTableCell withTruncatedText>{translateInterval(job.repeatInterval)}</GenericTableCell>
+								</GenericTableRow>
+							))}
+						</GenericTableBody>
+					</GenericTable>
+					<Pagination
+						divider
+						current={current}
+						itemsPerPage={itemsPerPage}
+						count={data?.total || 0}
+						onSetItemsPerPage={setItemsPerPage}
+						onSetCurrent={setCurrent}
+						{...paginationProps}
+					/>
+				</>
+			)}
+		</>
+	);
+};
+
+export default BackgroundJobsTable;

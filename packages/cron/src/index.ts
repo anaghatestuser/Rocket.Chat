@@ -1,6 +1,6 @@
 import { type Job, Agenda } from '@rocket.chat/agenda';
 import { Logger } from '@rocket.chat/logger';
-import { CronHistory } from '@rocket.chat/models';
+import { CronHistory, CronJobs } from '@rocket.chat/models';
 import { Random } from '@rocket.chat/random';
 import type { Db } from 'mongodb';
 
@@ -12,6 +12,7 @@ const runCronJobFunctionAndPersistResult = async (fn: () => Promise<any>, jobNam
 		intendedAt: new Date(),
 		name: jobName,
 		startedAt: new Date(),
+		type: 'system',
 	});
 	try {
 		const result = await fn();
@@ -77,6 +78,7 @@ export class AgendaCronJobs {
 				jobName: job.attrs.name,
 				nextRunAt: job.attrs.nextRunAt,
 			});
+			void CronJobs.updateOne({ _id: job.attrs._id }, { $set: { status: 'running' } });
 		});
 
 		this.scheduler.on('complete', (job: Job) => {
@@ -97,6 +99,13 @@ export class AgendaCronJobs {
 				jobId: job.attrs._id,
 				jobName: job.attrs.name,
 			});
+
+			if (!job.attrs.nextRunAt) {
+				void CronJobs.deleteOne({ _id: job.attrs._id });
+				return;
+			}
+
+			void CronJobs.updateOne({ _id: job.attrs._id }, { $set: { status: 'scheduled' } });
 		});
 
 		this.scheduler.on('fail', (err: unknown, job: Job) => {
@@ -108,6 +117,7 @@ export class AgendaCronJobs {
 				failCount: job.attrs.failCount,
 				failReason: job.attrs.failReason,
 			});
+			void CronJobs.updateOne({ _id: job.attrs._id }, { $set: { status: 'failed' } });
 		});
 
 		this.scheduler.on('error:database', (err: unknown) => {
@@ -176,6 +186,59 @@ export class AgendaCronJobs {
 		}
 
 		return this.scheduler.has({ name: jobName });
+	}
+
+	public async enable(jobName: string): Promise<boolean> {
+		if (!this.scheduler) {
+			return false;
+		}
+
+		const jobs = await this.scheduler.jobs({ name: jobName });
+
+		if (!jobs.length) {
+			return false;
+		}
+
+		const job = jobs[0];
+		job.enable();
+		await job.save();
+		await CronJobs.updateOne({ _id: job.attrs._id }, { $set: { status: 'scheduled' } });
+
+		return true;
+	}
+
+	public async disable(jobName: string): Promise<boolean> {
+		if (!this.scheduler) {
+			return false;
+		}
+
+		const jobs = await this.scheduler.jobs({ name: jobName });
+		if (!jobs.length) {
+			return false;
+		}
+
+		const job = jobs[0];
+		job.disable();
+		await job.save();
+		await CronJobs.updateOne({ _id: job.attrs._id }, { $set: { status: 'disabled' } });
+
+		return true;
+	}
+
+	public async trigger(jobName: string): Promise<boolean> {
+		if (!this.scheduler) {
+			return false;
+		}
+		const jobs = await this.scheduler.jobs({ name: jobName });
+		if (!jobs.length) {
+			return false;
+		}
+
+		const job = jobs[0];
+		job.schedule(new Date());
+		await job.save();
+
+		return true;
 	}
 
 	private async reserve(config: ReservedJob): Promise<void> {
