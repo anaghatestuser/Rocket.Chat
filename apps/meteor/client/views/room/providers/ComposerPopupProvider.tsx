@@ -244,7 +244,7 @@ const ComposerPopupProvider = ({ children, room }: ComposerPopupProviderProps) =
 
 						return Object.keys(collection)
 							.map((_id) => {
-								const data = collection[key];
+								const data = collection[_id];
 								return { _id, data };
 							})
 							.filter(
@@ -302,7 +302,7 @@ const ComposerPopupProvider = ({ children, room }: ComposerPopupProviderProps) =
 
 					return Object.keys(collection)
 						.map((_id) => {
-							const data = collection[key];
+							const data = collection[_id];
 							return { _id, data };
 						})
 						.filter(
