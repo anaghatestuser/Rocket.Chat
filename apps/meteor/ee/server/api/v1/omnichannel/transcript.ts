@@ -1,15 +1,42 @@
 import type { IOmnichannelRoom } from '@rocket.chat/core-typings';
 import { LivechatRooms } from '@rocket.chat/models';
+import {
+	ajv,
+	validateBadRequestErrorResponse,
+	validateForbiddenErrorResponse,
+	validateUnauthorizedErrorResponse,
+} from '@rocket.chat/rest-typings';
 
 import { API } from '../../../../../server/api';
+import type { ExtractRoutesFromAPI } from '../../../../../server/api/ApiClass';
 import { canAccessRoomAsync } from '../../../../../server/lib/authorization/canAccessRoom';
 import { requestPdfTranscript } from '../../../../app/livechat-enterprise/server/lib/requestPdfTranscript';
 
-API.v1.addRoute(
+const requestTranscriptResponseSchema = ajv.compile<void>({
+	type: 'object',
+	properties: { success: { type: 'boolean', enum: [true] } },
+	required: ['success'],
+	additionalProperties: false,
+});
+
+const requestTranscriptEndpoints = API.v1.post(
 	'omnichannel/:rid/request-transcript',
-	{ authRequired: true, permissionsRequired: ['request-pdf-transcript'], license: ['livechat-enterprise'] },
 	{
-		async post() {
+		authRequired: true,
+		permissionsRequired: ['request-pdf-transcript'],
+		license: ['livechat-enterprise'],
+		response: {
+			200: requestTranscriptResponseSchema,
+			400: validateBadRequestErrorResponse,
+			401: validateUnauthorizedErrorResponse,
+			403: validateForbiddenErrorResponse,
+		},
+	},
+	async function action() {
+		// The typed router does not turn thrown errors into 400s (the legacy addRoute wrapper did), so the
+		// invalid-room / access / requestPdfTranscript (room-still-open, improper-room-state) failures are
+		// caught here and returned as 400 to preserve the previous behavior.
+		try {
 			const room = await LivechatRooms.findOneById<Pick<IOmnichannelRoom, '_id' | 'open' | 'v' | 't' | 'pdfTranscriptFileId'>>(
 				this.urlParams.rid,
 				{
@@ -17,11 +44,11 @@ API.v1.addRoute(
 				},
 			);
 			if (!room) {
-				throw new Error('error-invalid-room');
+				return API.v1.failure('error-invalid-room');
 			}
 
 			if (!(await canAccessRoomAsync(room, { _id: this.userId }))) {
-				throw new Error('error-not-allowed');
+				return API.v1.failure('error-not-allowed');
 			}
 
 			// Flow is as follows:
@@ -32,6 +59,15 @@ API.v1.addRoute(
 			await requestPdfTranscript(room, this.userId);
 
 			return API.v1.success();
-		},
+		} catch (e) {
+			return API.v1.failure(e instanceof Error ? e.message : String(e));
+		}
 	},
 );
+
+type RequestTranscriptEndpoints = ExtractRoutesFromAPI<typeof requestTranscriptEndpoints>;
+
+declare module '@rocket.chat/rest-typings' {
+	// eslint-disable-next-line @typescript-eslint/naming-convention, @typescript-eslint/no-empty-interface
+	interface Endpoints extends RequestTranscriptEndpoints {}
+}
