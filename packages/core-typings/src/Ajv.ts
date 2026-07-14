@@ -11,6 +11,8 @@ import type { IEmojiCustom } from './IEmojiCustom';
 import type { IIntegration } from './IIntegration';
 import type { IIntegrationHistory } from './IIntegrationHistory';
 import type { IInvite } from './IInvite';
+import type { ILivechatBusinessHour } from './ILivechatBusinessHour';
+import type { ILivechatDepartmentAgents } from './ILivechatDepartmentAgents';
 import type { IMeApiUser } from './IMeApiUser';
 import type { IMessage } from './IMessage';
 import type { IModerationAudit, IModerationReport } from './IModerationReport';
@@ -18,6 +20,7 @@ import type { IOAuthApps } from './IOAuthApps';
 import type { IPermission } from './IPermission';
 import type { IRole } from './IRole';
 import type { IRoom, IDirectoryChannelResult, IRoomAdmin } from './IRoom';
+import type { ISetting } from './ISetting';
 import type { ISubscription } from './ISubscription';
 import type { IUser, IDirectoryUserResult } from './IUser';
 import type { VideoConference, VideoConferenceInstructions } from './IVideoConference';
@@ -58,6 +61,9 @@ export const schemas = typia.json.schemas<
 			| IIntegration
 			| IIntegrationHistory
 			| IMeApiUser
+			| ILivechatBusinessHour
+			| ILivechatDepartmentAgents
+			| ISetting
 		),
 		CallHistoryItem,
 		ICustomUserStatus,
