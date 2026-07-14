@@ -1,16 +1,18 @@
 import type { IMessage, IThreadMainMessage } from '@rocket.chat/core-typings';
 import { isEditedMessage } from '@rocket.chat/core-typings';
+import { useDebouncedCallback, useSafeRefCallback } from '@rocket.chat/fuselage-hooks';
 import { MessageTypes } from '@rocket.chat/message-types';
 import { isTruthy } from '@rocket.chat/tools';
 import { clientCallbacks, CustomVirtuaScrollbars } from '@rocket.chat/ui-client';
 import { useSearchParameter, useSetting, useUserId, useUserPreference } from '@rocket.chat/ui-contexts';
 import { differenceInSeconds } from 'date-fns';
-import { Fragment, useEffect, useMemo, useRef } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { VirtualizerHandle } from 'virtua';
 import { VList } from 'virtua';
 
 import { ThreadMessageItem } from './ThreadMessageItem';
+import InfiniteListAnchor from '../../../../../components/InfiniteListAnchor';
 import { useMergedRefsV2 } from '../../../../../hooks/useMergedRefsV2';
 import { setMessageJumpQueryStringParameter } from '../../../../../lib/utils/setMessageJumpQueryStringParameter';
 import { BubbleDate } from '../../../BubbleDate';
@@ -61,7 +63,48 @@ const ThreadMessageList = ({ mainMessage, shouldJumpToBottom, setShouldJumpToBot
 	const msgJumpParam = useSearchParameter('msg');
 	const { bubbleRef, handleDateScroll, ...bubbleDate } = useDateScroll();
 
-	const { data: messages = [], isLoading: loading } = useThreadMessagesQuery(mainMessage._id);
+	const {
+		data,
+		isLoading: loading,
+		fetchNextPage,
+		hasNextPage,
+		isFetchingNextPage,
+		fetchPreviousPage,
+		hasPreviousPage,
+		isFetchingPreviousPage,
+		loadMessageAround,
+	} = useThreadMessagesQuery(mainMessage._id);
+	const messages = useMemo(() => data?.messages ?? [], [data?.messages]);
+
+	const userInteractedRef = useRef(false);
+
+	const loadMoreMessages = useDebouncedCallback(
+		() => {
+			if (userInteractedRef.current && hasNextPage && !isFetchingNextPage) {
+				void fetchNextPage();
+			}
+		},
+		100,
+		[hasNextPage, isFetchingNextPage, fetchNextPage],
+	);
+
+	const initialScrollDoneRef = useRef(false);
+
+	const loadPreviousMessages = useDebouncedCallback(
+		() => {
+			if (
+				userInteractedRef.current &&
+				initialScrollDoneRef.current &&
+				isAtBottom.current !== true &&
+				hasPreviousPage &&
+				!isFetchingPreviousPage
+			) {
+				void fetchPreviousPage();
+			}
+		},
+		100,
+		[hasPreviousPage, isFetchingPreviousPage, fetchPreviousPage],
+	);
 
 	const room = useRoom();
 	const uid = useUserId();
@@ -88,29 +131,100 @@ const ThreadMessageList = ({ mainMessage, shouldJumpToBottom, setShouldJumpToBot
 			}
 		});
 	}, [messagesLength, setKeepAtBottom, msgJumpParam]);
+	const loadingWindowKeyRef = useRef<string | undefined>(undefined);
 
-	const mergedRefs = useMergedRefsV2(messageListRef, keepAtBottomRef);
+	useEffect(() => {
+		if (loading || !msgJumpParam || isFetchingNextPage || isFetchingPreviousPage) {
+			return;
+		}
+		if (msgJumpParam === mainMessage._id && !hasPreviousPage) {
+			return;
+		}
+		if (messages.some((message) => message._id === msgJumpParam)) {
+			return;
+		}
+		const windowKey = `${mainMessage._id}:${msgJumpParam}`;
+		if (loadingWindowKeyRef.current === windowKey) {
+			return;
+		}
+		loadingWindowKeyRef.current = windowKey;
+		loadMessageAround(msgJumpParam).catch(() => {
+			if (loadingWindowKeyRef.current === windowKey) {
+				loadingWindowKeyRef.current = undefined;
+			}
+		});
+	}, [loading, isFetchingNextPage, isFetchingPreviousPage, msgJumpParam, messages, mainMessage._id, loadMessageAround, hasPreviousPage]);
+
+	const interactionRef = useSafeRefCallback(
+		useCallback((element: HTMLDivElement) => {
+			const markInteracted = () => {
+				userInteractedRef.current = true;
+			};
+			const handleKeydown = (e: KeyboardEvent) => {
+				if (['PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) {
+					userInteractedRef.current = true;
+				}
+			};
+			element.addEventListener('wheel', markInteracted, { passive: true });
+			element.addEventListener('touchmove', markInteracted, { passive: true });
+			element.addEventListener('keydown', handleKeydown);
+			return () => {
+				element.removeEventListener('wheel', markInteracted);
+				element.removeEventListener('touchmove', markInteracted);
+				element.removeEventListener('keydown', handleKeydown);
+			};
+		}, []),
+	);
+
+	const mergedRefs = useMergedRefsV2(messageListRef, keepAtBottomRef, interactionRef);
 
 	const lastScrollSizeRef = useRef(0);
 
-	const items = loading ? [] : [mainMessage, ...messages];
+	const showMainMessage = !hasPreviousPage;
+	const items = useMemo(() => {
+		if (loading) {
+			return [];
+		}
+		return showMainMessage ? [mainMessage, ...messages] : messages;
+	}, [loading, showMainMessage, mainMessage, messages]);
+
+	const firstItemId = items[0]?._id;
+	const prevFirstItemIdRef = useRef<string | undefined>(undefined);
+	const prevItemsCountRef = useRef(0);
+	const isPrepend =
+		prevItemsCountRef.current > 0 &&
+		items.length > prevItemsCountRef.current &&
+		firstItemId !== undefined &&
+		firstItemId !== prevFirstItemIdRef.current;
+	useLayoutEffect(() => {
+		prevFirstItemIdRef.current = firstItemId;
+		prevItemsCountRef.current = items.length;
+	});
 
 	const threadMsgTargetIndex = useMemo(() => {
 		if (!msgJumpParam || loading) {
 			return -1;
 		}
 		if (msgJumpParam === mainMessage._id) {
-			return 0;
+			return showMainMessage ? 0 : -1;
 		}
 		const replyIndex = messages.findIndex((m) => m._id === msgJumpParam);
-		return replyIndex >= 0 ? 1 + replyIndex : -1;
-	}, [msgJumpParam, loading, mainMessage._id, messages]);
+		if (replyIndex < 0) {
+			return -1;
+		}
+		const mainMessageOffset = showMainMessage ? 1 : 0;
+		const previousPageLoaderOffset = hasPreviousPage ? 1 : 0;
+		return mainMessageOffset + previousPageLoaderOffset + replyIndex;
+	}, [msgJumpParam, loading, mainMessage._id, messages, showMainMessage, hasPreviousPage]);
 
 	const lastThreadJumpKeyRef = useRef<string | undefined>(undefined);
 
 	useEffect(() => {
 		lastThreadJumpKeyRef.current = undefined;
+		loadingWindowKeyRef.current = undefined;
 		prevItemsLengthRef.current = 0;
+		initialScrollDoneRef.current = false;
+		userInteractedRef.current = false;
 	}, [mainMessage._id]);
 
 	useEffect(() => {
@@ -145,6 +259,7 @@ const ThreadMessageList = ({ mainMessage, shouldJumpToBottom, setShouldJumpToBot
 			isAtBottom.current = true;
 			handle.scrollToIndex(items.length, { align: 'end' });
 			setShouldJumpToBottom(false);
+			initialScrollDoneRef.current = true;
 		}
 	}, [items, loading, msgJumpParam, threadMsgTargetIndex, shouldJumpToBottom, setShouldJumpToBottom, uid]);
 
@@ -162,11 +277,28 @@ const ThreadMessageList = ({ mainMessage, shouldJumpToBottom, setShouldJumpToBot
 		}
 		lastThreadJumpKeyRef.current = jumpKey;
 		setShouldJumpToBottom(false);
-		handle.scrollToIndex(threadMsgTargetIndex, { align: 'center' });
+		initialScrollDoneRef.current = true;
+
+		let frame = 0;
+		let rafId = 0;
+		const recenter = () => {
+			handle.scrollToIndex(threadMsgTargetIndex, { align: 'center' });
+			frame += 1;
+			if (frame < 8) {
+				rafId = requestAnimationFrame(recenter);
+			}
+		};
+		recenter();
+
 		setHighlightMessage(msgJumpParam);
-		setTimeout(() => {
+		const highlightTimeout = setTimeout(() => {
 			clearHighlightMessage();
 		}, 2000);
+
+		return () => {
+			cancelAnimationFrame(rafId);
+			clearTimeout(highlightTimeout);
+		};
 	}, [threadMsgTargetIndex, msgJumpParam, mainMessage._id, setShouldJumpToBottom]);
 
 	useEffect(() => {
@@ -213,14 +345,19 @@ const ThreadMessageList = ({ mainMessage, shouldJumpToBottom, setShouldJumpToBot
 				<MessageListProvider>
 					<VList
 						ref={virtualizerRef}
+						shift={isPrepend}
 						style={{ height: '100%' }}
 						aria-label={t('Thread_message_list')}
-						aria-busy={loading}
+						aria-busy={loading || isFetchingNextPage || isFetchingPreviousPage}
 						role='list'
 						keepMounted={keepMountedMessages}
 						onScroll={(offset) => {
 							const handle = virtualizerRef.current;
 							if (!handle) return;
+
+							if (offset < 200 && hasPreviousPage) {
+								loadPreviousMessages();
+							}
 
 							// Copied from messageList, I'm unsure why this is necessary, but it seems to be needed to properly set the isAtBottom state
 							if (handle.scrollSize >= handle.viewportSize) {
@@ -236,7 +373,11 @@ const ThreadMessageList = ({ mainMessage, shouldJumpToBottom, setShouldJumpToBot
 							<li className='load-more'>
 								<LoadingMessagesIndicator />
 							</li>
-						) : (
+						) : null}
+						{!loading && hasPreviousPage ? (
+							<li className='load-more'>{isFetchingPreviousPage ? <LoadingMessagesIndicator /> : null}</li>
+						) : null}
+						{!loading &&
 							items.map((message, index, { [index - 1]: previous }) => {
 								const sequential = isMessageSequential(message, previous, messageGroupingPeriod);
 								const newDay = isMessageNewDay(message, previous);
@@ -257,8 +398,12 @@ const ThreadMessageList = ({ mainMessage, shouldJumpToBottom, setShouldJumpToBot
 										/>
 									</Fragment>
 								);
-							})
-						)}
+							})}
+						{!loading && hasNextPage ? (
+							<li className='load-more'>
+								{isFetchingNextPage ? <LoadingMessagesIndicator /> : <InfiniteListAnchor loadMore={loadMoreMessages} />}
+							</li>
+						) : null}
 					</VList>
 				</MessageListProvider>
 			</CustomVirtuaScrollbars>
