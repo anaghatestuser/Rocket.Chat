@@ -7,6 +7,7 @@ import { Meteor } from 'meteor/meteor';
 import { getSettingPermissionId } from '../../../app/authorization/lib';
 import { methodDeprecationLogger } from '../../../app/lib/server/lib/deprecationWarningLogger';
 import { notifyOnSettingChanged } from '../../../app/lib/server/lib/notifyListener';
+import { SettingValidationError, validateSettingRules } from '../../../app/lib/server/lib/settingValidationRules';
 import { twoFactorRequired } from '../../lib/2fa/twoFactorRequired';
 import { hasPermissionAsync, hasAllPermissionAsync } from '../../lib/authorization/hasPermission';
 import { disableCustomScripts } from '../../lib/shared/disableCustomScripts';
@@ -67,6 +68,15 @@ Meteor.methods<ServerMethods>({
 			default:
 				check(value, String);
 				break;
+		}
+
+		try {
+			validateSettingRules([{ _id, value }]);
+		} catch (error) {
+			if (error instanceof SettingValidationError) {
+				throw new Meteor.Error('error-setting-validation-failed', error.message);
+			}
+			throw error;
 		}
 
 		const auditSettingOperation = updateAuditedByUser({

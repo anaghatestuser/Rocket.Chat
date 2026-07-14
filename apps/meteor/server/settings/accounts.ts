@@ -1,5 +1,6 @@
 import { Random } from '@rocket.chat/random';
 
+import { integerBoundOrDisabled, notAboveSetting, notBelowSetting } from './lib/validationRuleBuilders';
 import { settingsRegistry } from '../../app/settings/server';
 
 export const createAccountSettings = () =>
@@ -826,12 +827,14 @@ export const createAccountSettings = () =>
 				type: 'int',
 				public: true,
 				enableQuery,
+				validation: [integerBoundOrDisabled(), notAboveSetting('Accounts_Password_Policy_MaxLength')],
 			});
 
 			await this.add('Accounts_Password_Policy_MaxLength', -1, {
 				type: 'int',
 				public: true,
 				enableQuery,
+				validation: [integerBoundOrDisabled(), notBelowSetting('Accounts_Password_Policy_MinLength')],
 			});
 
 			await this.add('Accounts_Password_Policy_ForbidRepeatingCharacters', true, {
