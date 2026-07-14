@@ -125,8 +125,24 @@ export class AccountProfile extends Account {
 		return this.page.getByRole('button', { name: 'Save changes', exact: true });
 	}
 
-	get profileTitle(): Locator {
+	get profileHeading(): Locator {
 		return this.page.getByRole('heading', { name: 'Profile' });
+	}
+
+	get personalAccessTokensHeading(): Locator {
+		return this.page.getByRole('heading', { name: 'Personal Access Tokens' });
+	}
+
+	get omnichannelHeading(): Locator {
+		return this.page.getByRole('heading', { name: 'Omnichannel' });
+	}
+
+	get featurePreviewHeading(): Locator {
+		return this.page.getByRole('heading', { name: 'Feature preview' });
+	}
+
+	get accessibilityAndAppearanceHeading(): Locator {
+		return this.page.getByRole('heading', { name: 'Accessibility & Appearance' });
 	}
 
 	get btnDeleteMyAccount(): Locator {
@@ -139,5 +155,34 @@ export class AccountProfile extends Account {
 
 	get errorInvalidUrl(): Locator {
 		return this.getErrorAlertByText('Invalid image URL');
+	}
+
+	async goto(): Promise<void> {
+		await this.gotoProfile();
+	}
+
+	async gotoProfile(): Promise<void> {
+		await this.page.goto('/account/profile');
+		await this.profileHeading.waitFor({ state: 'visible' });
+	}
+
+	async gotoTokens(): Promise<void> {
+		await this.page.goto('/account/tokens');
+		await this.personalAccessTokensHeading.waitFor({ state: 'visible' });
+	}
+
+	async gotoOmnichannel(): Promise<void> {
+		await this.page.goto('/account/omnichannel');
+		await this.omnichannelHeading.waitFor({ state: 'visible' });
+	}
+
+	async gotoFeaturePreview(): Promise<void> {
+		await this.page.goto('/account/feature-preview');
+		await this.featurePreviewHeading.waitFor({ state: 'visible' });
+	}
+
+	async gotoAccessibilityAndAppearance(): Promise<void> {
+		await this.page.goto('/account/accessibility-and-appearance');
+		await this.accessibilityAndAppearanceHeading.waitFor({ state: 'visible' });
 	}
 }

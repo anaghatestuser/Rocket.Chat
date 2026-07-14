@@ -35,8 +35,8 @@ test.describe('Preview public channel', () => {
 	test.describe('User', () => {
 		test.use({ storageState: Users.user1.state });
 
-		test('should let user preview public rooms messages', async ({ page }) => {
-			await page.goto('/home');
+		test('should let user preview public rooms messages', async () => {
+			await poHomeChannel.goto();
 
 			await poHomeChannel.navbar.btnDirectory.click();
 			await poDirectory.openChannel(targetChannel);
@@ -44,11 +44,11 @@ test.describe('Preview public channel', () => {
 			await expect(poHomeChannel.content.lastUserMessageBody).toContainText(targetChannelMessage);
 		});
 
-		test('should let user view direct rooms', async ({ api, page }) => {
+		test('should let user view direct rooms', async ({ api }) => {
 			await api.post('/permissions.update', { permissions: [{ _id: 'preview-c-room', roles: ['admin'] }] });
 			await createDirectMessage(api);
 
-			await page.goto('/home');
+			await poHomeChannel.goto();
 
 			await poHomeChannel.navbar.openChat(Users.user2.data.username);
 
@@ -56,10 +56,10 @@ test.describe('Preview public channel', () => {
 			await expect(poHomeChannel.composer.inputMessage).toBeEnabled();
 		});
 
-		test('should not let user role preview public rooms', async ({ api, page }) => {
+		test('should not let user role preview public rooms', async ({ api }) => {
 			await api.post('/permissions.update', { permissions: [{ _id: 'preview-c-room', roles: ['admin'] }] });
 
-			await page.goto('/home');
+			await poHomeChannel.goto();
 
 			await poHomeChannel.navbar.btnDirectory.click();
 			await poDirectory.openChannel(targetChannel);
@@ -76,7 +76,7 @@ test.describe('Preview public channel', () => {
 		test('should prevent user from join the room', async ({ api, page }) => {
 			await api.post('/permissions.update', { permissions: [{ _id: 'preview-c-room', roles: ['admin', 'user', 'anonymous'] }] });
 
-			await page.goto('/home');
+			await poHomeChannel.goto();
 
 			await poHomeChannel.navbar.btnDirectory.click();
 			await poDirectory.openChannel(targetChannel);
@@ -95,7 +95,7 @@ test.describe('Preview public channel', () => {
 		test('should prevent user from join the room without preview permission', async ({ api, page }) => {
 			await api.post('/permissions.update', { permissions: [{ _id: 'preview-c-room', roles: ['admin'] }] });
 
-			await page.goto('/home');
+			await poHomeChannel.goto();
 
 			await poHomeChannel.navbar.btnDirectory.click();
 			await poDirectory.openChannel(targetChannel);

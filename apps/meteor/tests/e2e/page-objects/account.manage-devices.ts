@@ -18,6 +18,11 @@ export class AccountManageDevices extends Account {
 		return this.page.getByRole('main').filter({ has: this.page.getByRole('heading', { name: 'Manage Devices' }) });
 	}
 
+	async goto(): Promise<void> {
+		await this.page.goto('/account/manage-devices');
+		await this.devicesPageContent.waitFor({ state: 'visible' });
+	}
+
 	async getNthDeviceId(nth: number): Promise<string> {
 		const deviceId = await this.devicesPageContent.getByRole('row').nth(nth).getAttribute('aria-label');
 		if (!deviceId) {

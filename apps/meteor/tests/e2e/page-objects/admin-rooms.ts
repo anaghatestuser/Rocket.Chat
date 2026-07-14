@@ -15,6 +15,11 @@ export class AdminRooms extends Admin {
 		return this.page.getByRole('main').filter({ has: this.page.getByRole('heading', { name: 'Rooms' }) });
 	}
 
+	async goto(): Promise<void> {
+		await this.page.goto('/admin/rooms');
+		await this.adminPageContent.waitFor({ state: 'visible' });
+	}
+
 	get inputSearchRooms(): Locator {
 		return this.adminPageContent.getByPlaceholder('Search rooms');
 	}
